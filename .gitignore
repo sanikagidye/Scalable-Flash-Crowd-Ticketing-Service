@@ -1,0 +1,14 @@
+__pycache__/
+*.py[cod]
+.venv/
+.env
+.env.*
+!.env.example
+
+# Local results and course submission materials.
+/results/
+/submission/
+/report/
+/presentation/
+/scripts/build_figures.py
+/scripts/demo-queue.ps1

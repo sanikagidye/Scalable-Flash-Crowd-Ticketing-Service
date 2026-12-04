@@ -1,0 +1,5 @@
+aio-pika==10.2.3
+fastapi==0.165.0
+psycopg[binary,pool]==3.3.9
+redis==8.2.0
+uvicorn==0.55.0

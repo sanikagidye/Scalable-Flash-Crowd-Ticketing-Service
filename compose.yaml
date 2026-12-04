@@ -1,0 +1,127 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ticketing
+      POSTGRES_USER: ticketing
+      POSTGRES_PASSWORD: ticketing-local
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", 'pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 2s
+      timeout: 2s
+      retries: 20
+
+  migrate:
+    image: postgres:17-alpine
+    command: ["psql", "-X", "--file=/db/migrate.sql"]
+    environment:
+      PGHOST: postgres
+      PGDATABASE: ticketing
+      PGUSER: ticketing
+      PGPASSWORD: ticketing-local
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./db:/db:ro
+
+  redis:
+    image: redis:7.4-alpine
+    profiles: [redis]
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "always"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+
+  rabbitmq:
+    image: rabbitmq:4.2-management-alpine
+    profiles: [queue]
+    hostname: rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: ticketing
+      RABBITMQ_DEFAULT_PASS: ticketing-local
+    ports:
+      - "127.0.0.1:${RABBITMQ_MANAGEMENT_PORT:-15672}:15672"
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "nc", "-z", "-w", "2", "127.0.0.1", "5672"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+      start_period: 25s
+
+  worker:
+    profiles: [queue]
+    build: .
+    command: ["python", "-m", "ticketing.worker"]
+    environment:
+      DATABASE_URL: postgresql://ticketing:ticketing-local@postgres:5432/ticketing
+      RABBITMQ_URL: amqp://ticketing:ticketing-local@rabbitmq:5672/
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "test", "-f", "/tmp/ticketing-worker-ready"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+
+  api:
+    build: .
+    environment:
+      DATABASE_URL: postgresql://ticketing:ticketing-local@postgres:5432/ticketing
+      RESERVATION_STRATEGY: ${RESERVATION_STRATEGY:-postgres}
+      REDIS_URL: redis://redis:6379/0
+      REDIS_LOCK_TTL_MS: ${REDIS_LOCK_TTL_MS:-3000}
+      REDIS_LOCK_WAIT_MS: ${REDIS_LOCK_WAIT_MS:-5000}
+      RABBITMQ_URL: amqp://ticketing:ticketing-local@rabbitmq:5672/
+    depends_on:
+      postgres:
+        condition: service_healthy
+        restart: true
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/health', timeout=2).close()"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  nginx:
+    image: nginx:1.30-alpine
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${TICKETING_PORT:-8000}:80"
+    volumes:
+      - ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/health"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  k6:
+    image: grafana/k6:1.8.2
+    profiles: [load]
+    environment:
+      K6_NO_USAGE_REPORT: "true"
+      TICKETING_URL: http://nginx
+    volumes:
+      - ./load:/load:ro
+      - ./results:/results
+
+volumes:
+  postgres-data:
+  redis-data:
+  rabbitmq-data:

@@ -1,3 +1,4 @@
+# Participant - Sanika Sudhakar Gidye
 # Scalable Flash-Crowd Ticketing Service
 
 The Flash-Crowd Ticketing Service runs FastAPI behind NGINX with PostgreSQL in Docker Compose. It supports PostgreSQL row locking (S1), Redis seat leases (S2), and RabbitMQ queue serialization (S3). A PostgreSQL unique index allows at most one confirmed booking per event and seat in every strategy.
